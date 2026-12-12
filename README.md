@@ -84,3 +84,6 @@ Active development.
 **Ibrahim Khalil Suleiman**
 
 GitHub: [@ibrahimSuleiman002](https://github.com/ibrahimSuleiman002)
+## Dashboard Preview
+
+![RestaurantIQ Dashboard](screenshots/image.png)
