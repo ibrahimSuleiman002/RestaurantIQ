@@ -43,8 +43,14 @@ if page == "Dashboard":
     orders = supabase.table("orders").select("*").execute()
     tables = supabase.table("restaurant_tables").select("*").execute()
 
+    # Only paid orders count as revenue
+    paid_orders = [
+        order for order in orders.data
+        if order["status"] == "Paid"
+    ]
+
     total_revenue = sum(
-        float(order["total_amount"] or 0) for order in orders.data
+        float(order["total_amount"] or 0) for order in paid_orders
     )
 
     total_orders = len(orders.data)
@@ -59,27 +65,43 @@ if page == "Dashboard":
         if order["status"] == "Pending"
     )
 
-    col1.metric("Total Revenue", f"₦{total_revenue:,.2f}")
+    col1.metric("Revenue (Paid)", f"₦{total_revenue:,.2f}")
     col2.metric("Total Orders", total_orders)
     col3.metric("Occupied Tables", active_tables)
     col4.metric("Pending Orders", pending_orders)
 
     st.divider()
 
-    # Sample sales data (to be replaced with real order data later)
-    sales_data = pd.DataFrame({
-        "Day": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-        "Revenue": [45000, 52000, 48000, 65000, 70000, 85000, 85000]
-    })
+    # Real revenue for the last 7 days (Nigeria time)
+    st.subheader("Revenue: Last 7 Days")
 
-    # Revenue chart
-    st.subheader("Weekly Revenue")
+    today = pd.Timestamp.now(tz="Africa/Lagos").normalize()
+    last_7_days = pd.date_range(end=today, periods=7, freq="D")
+
+    if paid_orders:
+        paid_df = pd.DataFrame(paid_orders)
+        paid_df["created_at"] = pd.to_datetime(
+            paid_df["created_at"], utc=True, format="ISO8601"
+        ).dt.tz_convert("Africa/Lagos")
+        paid_df["day"] = paid_df["created_at"].dt.normalize()
+        paid_df["total_amount"] = paid_df["total_amount"].astype(float)
+        daily_revenue = paid_df.groupby("day")["total_amount"].sum()
+    else:
+        daily_revenue = pd.Series(dtype=float)
+
+    # Fill days with no sales with 0
+    daily_revenue = daily_revenue.reindex(last_7_days, fill_value=0)
+
+    sales_data = pd.DataFrame({
+        "Day": last_7_days.strftime("%a %d %b"),
+        "Revenue": daily_revenue.values
+    })
 
     fig = px.bar(
         sales_data,
         x="Day",
         y="Revenue",
-        title="Revenue by Day",
+        title="Paid revenue by day (₦)",
         color="Revenue",
         color_continuous_scale="Blues"
     )
