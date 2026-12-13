@@ -373,7 +373,368 @@ elif page == "Tables":
         st.info("No tables yet. Add your first table above.")
 
 # =========================
-# OTHER SECTIONS (coming soon)
+# PAYMENTS
+# =========================
+elif page == "Payments":
+
+    st.title("Payments")
+
+    st.subheader("Record a Payment")
+
+    orders = supabase.table("orders").select("*").order("id").execute()
+
+    # Orders still waiting to be paid
+    unpaid_orders = [
+        order for order in orders.data
+        if order["status"] not in ("Paid", "Cancelled")
+    ]
+
+    if unpaid_orders:
+
+        col1, col2, col3 = st.columns(3)
+
+        selected_order = col1.selectbox(
+            "Order",
+            unpaid_orders,
+            format_func=lambda o: f"#{o['id']} - {o['customer_name']} - ₦{float(o['total_amount'] or 0):,.2f}"
+        )
+
+        payment_method = col2.selectbox(
+            "Payment Method",
+            ["Cash", "Bank Transfer", "POS/Card"]
+        )
+
+        amount_paid = col3.number_input(
+            "Amount (₦)",
+            min_value=0.0,
+            step=100.0,
+            value=float(selected_order["total_amount"] or 0),
+            key=f"amount_{selected_order['id']}"
+        )
+
+        if st.button("Record Payment"):
+
+            if amount_paid <= 0:
+                st.error("Amount must be more than ₦0.")
+
+            else:
+                # 1. Save the payment
+                supabase.table("payments").insert({
+                    "order_id": selected_order["id"],
+                    "amount": amount_paid,
+                    "payment_method": payment_method,
+                    "payment_status": "Completed"
+                }).execute()
+
+                # 2. Mark the order as Paid
+                supabase.table("orders").update(
+                    {"status": "Paid"}
+                ).eq("id", selected_order["id"]).execute()
+
+                st.success(f"Payment of ₦{amount_paid:,.2f} recorded for order #{selected_order['id']}.")
+                st.rerun()
+
+    else:
+        st.info("No unpaid orders right now.")
+
+    st.divider()
+
+    st.subheader("Payment History")
+
+    payments = supabase.table("payments").select("*").order("created_at", desc=True).execute()
+
+    if payments.data:
+
+        payments_df = pd.DataFrame(payments.data)
+        payments_df["amount"] = payments_df["amount"].astype(float)
+
+        # Totals by payment method
+        totals = payments_df.groupby("payment_method")["amount"].sum()
+
+        columns = st.columns(len(totals))
+
+        for column, (method, total) in zip(columns, totals.items()):
+            column.metric(method, f"₦{total:,.2f}")
+
+        st.dataframe(payments_df, width="stretch", hide_index=True)
+
+    else:
+        st.info("No payments recorded yet.")
+
+# =========================
+# INVENTORY
+# =========================
+elif page == "Inventory":
+
+    st.title("Inventory")
+
+    inventory = supabase.table("inventory").select("*").order("item_name").execute()
+
+    # Low-stock warning
+    low_stock = [
+        item for item in inventory.data
+        if float(item["quantity"] or 0) <= float(item["reorder_level"] or 0)
+    ]
+
+    if low_stock:
+        st.warning(
+            "⚠️ Low stock: " + ", ".join(
+                f"{item['item_name']} ({float(item['quantity']):g} {item['unit'] or ''})"
+                for item in low_stock
+            )
+        )
+
+    st.subheader("Add Stock Item")
+
+    with st.form("new_inventory_form", clear_on_submit=True):
+
+        col1, col2 = st.columns(2)
+
+        item_name = col1.text_input("Item Name (e.g. Rice)")
+        unit = col2.text_input("Unit (e.g. kg, bags, litres)")
+
+        col3, col4 = st.columns(2)
+
+        quantity = col3.number_input("Quantity in Stock", min_value=0.0, step=1.0)
+        reorder_level = col4.number_input("Warn me when stock falls to", min_value=0.0, step=1.0)
+
+        add_item = st.form_submit_button("Add Item")
+
+    if add_item:
+
+        if not item_name.strip():
+            st.error("Please enter the item name.")
+
+        else:
+            supabase.table("inventory").insert({
+                "item_name": item_name.strip(),
+                "quantity": quantity,
+                "unit": unit.strip(),
+                "reorder_level": reorder_level
+            }).execute()
+
+            st.success(f"{item_name.strip()} added to inventory.")
+            st.rerun()
+
+    st.divider()
+
+    if inventory.data:
+
+        st.subheader("Current Stock")
+
+        inventory_df = pd.DataFrame(inventory.data)
+        inventory_df["Low Stock"] = [
+            "⚠️ Yes" if item in low_stock else "No"
+            for item in inventory.data
+        ]
+
+        st.dataframe(inventory_df, width="stretch", hide_index=True)
+
+        st.subheader("Update Stock")
+
+        col1, col2, col3 = st.columns(3)
+
+        selected_item = col1.selectbox(
+            "Item",
+            inventory.data,
+            format_func=lambda item: f"{item['item_name']} ({float(item['quantity']):g} {item['unit'] or ''})"
+        )
+
+        change = col2.number_input(
+            "Add (+) or remove (-)",
+            step=1.0,
+            value=0.0
+        )
+
+        if col3.button("Update Stock"):
+
+            new_quantity = float(selected_item["quantity"] or 0) + change
+
+            if new_quantity < 0:
+                st.error("Stock can't go below zero.")
+
+            else:
+                supabase.table("inventory").update(
+                    {"quantity": new_quantity}
+                ).eq("id", selected_item["id"]).execute()
+
+                st.rerun()
+
+    else:
+        st.info("No stock items yet. Add your first item above.")
+
+# =========================
+# STAFF
+# =========================
+elif page == "Staff":
+
+    st.title("Staff")
+
+    st.subheader("Add Staff Member")
+
+    with st.form("new_staff_form", clear_on_submit=True):
+
+        col1, col2 = st.columns(2)
+
+        full_name = col1.text_input("Full Name")
+        role = col2.selectbox(
+            "Role",
+            ["Manager", "Chef", "Waiter", "Cashier", "Cleaner", "Delivery Rider"]
+        )
+
+        col3, col4 = st.columns(2)
+
+        phone = col3.text_input("Phone Number")
+        salary = col4.number_input("Monthly Salary (₦)", min_value=0.0, step=5000.0)
+
+        add_staff = st.form_submit_button("Add Staff")
+
+    if add_staff:
+
+        if not full_name.strip():
+            st.error("Please enter the staff member's name.")
+
+        else:
+            supabase.table("staff").insert({
+                "full_name": full_name.strip(),
+                "role": role,
+                "phone": phone.strip(),
+                "salary": salary
+            }).execute()
+
+            st.success(f"{full_name.strip()} added as {role}.")
+
+    st.divider()
+
+    staff = supabase.table("staff").select("*").order("full_name").execute()
+
+    if staff.data:
+
+        col1, col2 = st.columns(2)
+
+        col1.metric("Total Staff", len(staff.data))
+        col2.metric(
+            "Monthly Salary Bill",
+            f"₦{sum(float(s['salary'] or 0) for s in staff.data):,.2f}"
+        )
+
+        st.dataframe(pd.DataFrame(staff.data), width="stretch", hide_index=True)
+
+        st.subheader("Change a Role")
+
+        col1, col2, col3 = st.columns(3)
+
+        selected_staff = col1.selectbox(
+            "Staff Member",
+            staff.data,
+            format_func=lambda s: f"{s['full_name']} ({s['role']})"
+        )
+
+        new_role = col2.selectbox(
+            "New Role",
+            ["Manager", "Chef", "Waiter", "Cashier", "Cleaner", "Delivery Rider"]
+        )
+
+        if col3.button("Update Role"):
+            supabase.table("staff").update(
+                {"role": new_role}
+            ).eq("id", selected_staff["id"]).execute()
+
+            st.rerun()
+
+    else:
+        st.info("No staff yet. Add your first staff member above.")
+
+# =========================
+# REPORTS
+# =========================
+elif page == "Reports":
+
+    st.title("Reports")
+
+    orders = supabase.table("orders").select("*").execute()
+    order_items = supabase.table("order_items").select("*").execute()
+    menu = supabase.table("menu_items").select("*").execute()
+    payments = supabase.table("payments").select("*").execute()
+
+    if not orders.data:
+        st.info("No orders yet. Reports will appear once you have some orders.")
+
+    else:
+        orders_df = pd.DataFrame(orders.data)
+        orders_df["total_amount"] = orders_df["total_amount"].astype(float)
+
+        paid_df = orders_df[orders_df["status"] == "Paid"]
+
+        # Key numbers
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric("Paid Revenue", f"₦{paid_df['total_amount'].sum():,.2f}")
+        col2.metric("Paid Orders", len(paid_df))
+        col3.metric(
+            "Average Order Value",
+            f"₦{paid_df['total_amount'].mean():,.2f}" if len(paid_df) else "₦0.00"
+        )
+
+        st.divider()
+
+        # Best-selling dishes (from orders that weren't cancelled)
+        st.subheader("Best-Selling Dishes")
+
+        if order_items.data and menu.data:
+
+            items_df = pd.DataFrame(order_items.data)
+            menu_df = pd.DataFrame(menu.data)[["id", "name"]].rename(
+                columns={"id": "menu_item_id", "name": "Dish"}
+            )
+
+            valid_order_ids = orders_df[orders_df["status"] != "Cancelled"]["id"]
+            items_df = items_df[items_df["order_id"].isin(valid_order_ids)]
+
+            best_sellers = (
+                items_df.merge(menu_df, on="menu_item_id")
+                .groupby("Dish")["quantity"].sum()
+                .sort_values(ascending=False)
+                .reset_index()
+            )
+
+            fig = px.bar(best_sellers, x="Dish", y="quantity", title="Portions sold")
+            st.plotly_chart(fig, width="stretch")
+
+        else:
+            st.info("No order items yet.")
+
+        col1, col2 = st.columns(2)
+
+        # Orders by type
+        with col1:
+            st.subheader("Orders by Type")
+
+            if "order_type" in orders_df.columns:
+                by_type = orders_df["order_type"].value_counts().reset_index()
+                by_type.columns = ["Order Type", "Orders"]
+                st.plotly_chart(
+                    px.pie(by_type, names="Order Type", values="Orders"),
+                    width="stretch"
+                )
+
+        # Revenue by payment method
+        with col2:
+            st.subheader("Payments by Method")
+
+            if payments.data:
+                payments_df = pd.DataFrame(payments.data)
+                payments_df["amount"] = payments_df["amount"].astype(float)
+                by_method = payments_df.groupby("payment_method")["amount"].sum().reset_index()
+                st.plotly_chart(
+                    px.pie(by_method, names="payment_method", values="amount"),
+                    width="stretch"
+                )
+            else:
+                st.info("No payments recorded yet.")
+
+# =========================
+# ANY OTHER PAGE
 # =========================
 else:
     st.title(page)
